@@ -92,8 +92,8 @@ export class Client {
     this.url = config.url;
     this.headers = config.headers ?? {};
     this.timeout = config.timeout ?? DEFAULT_TIMEOUT_MS;
-    this.retries = config.retries ?? 0;
-    this.retryDelay = config.retryDelay ?? DEFAULT_RETRY_DELAY_MS;
+    this.retries = Math.max(0, config.retries ?? 0);
+    this.retryDelay = Math.max(0, config.retryDelay ?? DEFAULT_RETRY_DELAY_MS);
     this.logger = config.logger ?? createDefaultLogger(config.logLevel ?? 'none');
 
     this.instance = axios.create({
@@ -446,7 +446,16 @@ export class Client {
     config: RawAxiosRequestConfig = {},
   ): Promise<RpcBatchResponse<TResult>> {
     const results = await this.batchRequest<TResult>(requests, config);
-    const hasErrors = results.some((response) => Client.isRpcError(response));
+    // Batch items are raw JSON-RPC responses: errors arrive either as
+    // RpcError-shaped values or as `{ error: {...} }` envelopes.
+    const hasErrors = results.some(
+      (response) =>
+        Client.isRpcError(response) ||
+        (typeof response === 'object' &&
+          response !== null &&
+          'error' in response &&
+          (response as { error: unknown }).error != null),
+    );
 
     if (hasErrors) {
       throw new Error(`One or more batch requests failed: ${JSON.stringify(results)}`);
