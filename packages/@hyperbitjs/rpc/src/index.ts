@@ -92,7 +92,7 @@ export class Client {
     this.url = config.url;
     this.headers = config.headers ?? {};
     this.timeout = config.timeout ?? DEFAULT_TIMEOUT_MS;
-    this.retries = Math.max(0, config.retries ?? 0);
+    this.retries = Math.max(0, Math.floor(config.retries ?? 0));
     this.retryDelay = Math.max(0, config.retryDelay ?? DEFAULT_RETRY_DELAY_MS);
     this.logger = config.logger ?? createDefaultLogger(config.logLevel ?? 'none');
 
@@ -209,12 +209,9 @@ export class Client {
   private toRpcError(error: unknown, payload: RpcRequestPayload): RpcError {
     if (axios.isAxiosError(error)) {
       const axiosError = error as AxiosError<RpcResponse>;
-      const isUnreachable =
-        !axiosError.response ||
-        axiosError.code === 'ECONNREFUSED' ||
-        axiosError.code === 'ENOTFOUND' ||
-        axiosError.code === 'ETIMEDOUT' ||
-        axiosError.code === 'ECONNABORTED';
+      // Any axios failure without an HTTP response is a transport problem
+      // (DNS, refused, reset, timeout) regardless of the specific error code.
+      const isUnreachable = !axiosError.response;
 
       if (isUnreachable) {
         return {
@@ -446,15 +443,15 @@ export class Client {
     config: RawAxiosRequestConfig = {},
   ): Promise<RpcBatchResponse<TResult>> {
     const results = await this.batchRequest<TResult>(requests, config);
-    // Batch items are raw JSON-RPC responses: errors arrive either as
-    // RpcError-shaped values or as `{ error: {...} }` envelopes.
+    // JSON-RPC batch error items carry an `error` field, not the flat
+    // RpcError shape — check both.
     const hasErrors = results.some(
       (response) =>
         Client.isRpcError(response) ||
         (typeof response === 'object' &&
           response !== null &&
           'error' in response &&
-          (response as { error: unknown }).error != null),
+          response.error != null),
     );
 
     if (hasErrors) {
